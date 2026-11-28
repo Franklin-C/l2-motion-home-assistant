@@ -2,7 +2,7 @@
   "domain": "l2_motion",
   "name": "L2 Motion Bed",
   "bluetooth": [
-    { "local_name": "HHC0051745CDEF" }
+    { "local_name": "HHC???????CDEF" }
   ],
   "codeowners": ["@Franklin-C"],
   "config_flow": true,

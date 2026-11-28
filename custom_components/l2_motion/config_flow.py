@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
 
 import aiohttp
@@ -22,12 +23,16 @@ from .const import (
     DOMAIN,
 )
 
+# Define the bed name pattern, e.g. HHC0051745CDEF
+BED_NAME_RE = re.compile(r"HHC\d{7}CDEF")
+
 
 class L2MotionConfigFlow(ConfigFlow, domain=DOMAIN):
     """Configure the bed through HA Bluetooth or the Windows bridge."""
 
     VERSION = 2
     _address: str | None = None
+    _bed_name: str = DEVICE_NAME
 
     @staticmethod
     def _is_exact_bed(info: BluetoothServiceInfoBleak) -> bool:
@@ -36,15 +41,17 @@ class L2MotionConfigFlow(ConfigFlow, domain=DOMAIN):
             getattr(info, "local_name", None),
             getattr(getattr(info, "advertisement", None), "local_name", None),
         }
-        return DEVICE_NAME in {
-            str(name).strip().upper() for name in names if name
-        }
+        return any(
+            BED_NAME_RE.fullmatch(str(name).strip().upper())
+            for name in names
+            if name
+        )
 
     async def _async_finish_bluetooth(self, address: str) -> ConfigFlowResult:
         await self.async_set_unique_id(address)
         self._abort_if_unique_id_configured()
         return self.async_create_entry(
-            title=DEVICE_NAME,
+            title=self._bed_name,
             data={
                 CONF_CONNECTION_TYPE: CONNECTION_BLUETOOTH,
                 CONF_ADDRESS: address,
@@ -121,9 +128,10 @@ class L2MotionConfigFlow(ConfigFlow, domain=DOMAIN):
         if not discovery_info.connectable or not self._is_exact_bed(discovery_info):
             return self.async_abort(reason="not_supported")
         self._address = discovery_info.address
+        self._bed_name = discovery_info.name or DEVICE_NAME
         await self.async_set_unique_id(self._address)
         self._abort_if_unique_id_configured()
-        self.context["title_placeholders"] = {"name": DEVICE_NAME}
+        self.context["title_placeholders"] = {"name": self._bed_name}
         return await self.async_step_bluetooth_confirm()
 
     async def async_step_bluetooth_confirm(
@@ -133,7 +141,7 @@ class L2MotionConfigFlow(ConfigFlow, domain=DOMAIN):
             return await self._async_finish_bluetooth(self._address)
         return self.async_show_form(
             step_id="bluetooth_confirm",
-            description_placeholders={"name": DEVICE_NAME},
+            description_placeholders={"name": self._bed_name},
         )
 
     async def async_step_user(
@@ -188,5 +196,15 @@ class L2MotionConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         if user_input is not None:
-            return await self._async_finish_bluetooth(user_input[CONF_ADDRESS])
+            # Resolve the bed address to a name
+            bed_address = user_input[CONF_ADDRESS]
+            bed_info = bluetooth.async_last_service_info(
+                self.hass, bed_address, connectable=True
+            )
+
+            # Save the bed name for later use
+            if bed_info and bed_info.name:
+                self._bed_name = bed_info.name
+
+            return await self._async_finish_bluetooth(bed_address)
         return self.async_abort(reason="not_found")
